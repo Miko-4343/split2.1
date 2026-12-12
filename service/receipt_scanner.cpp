@@ -178,10 +178,39 @@ std::string fixOcrDigits(const std::string& line) {
     return line.substr(0, start) + fixed;
 }
 
+// Korean won prices have no decimals: "4,000", "4,000 won" or "W4,000" (with the won signs).
+// A bare number needs thousands separators or the won sign, so quantities and
+// item codes are not mistaken for prices. Only used when there is no normal price.
+const std::regex& wonPriceRegex() {
+    static const std::regex re(
+        R"((^|[\s:*]|\xE2\x82\xA9)(-?)\s?(\d{1,3}(?:,\d{3})+|\d+(?=\s*\xEC\x9B\x90))\s*(?:\xEC\x9B\x90)?(-?)\s*$)",
+        std::regex::ECMAScript);
+    return re;
+}
+
+std::optional<PriceMatch> extractWonPrice(const std::string& line) {
+    std::smatch m;
+    if (!std::regex_search(line, m, wonPriceRegex())) return std::nullopt;
+    std::string digits;
+    for (char c : m[3].str()) {
+        if (std::isdigit(static_cast<unsigned char>(c))) digits += c;
+    }
+    if (digits.empty() || digits.size() > 9) return std::nullopt;
+
+    PriceMatch pm;
+    pm.cents = std::stoll(digits) * 100;  // stored like other currencies: 4,000 won -> 4000.00
+    if (m[2].length() > 0 || m[4].length() > 0) pm.cents = -pm.cents;
+    // Korean receipts print "name  qty  unit price  amount": drop the number columns.
+    static const std::regex trailing_numbers(R"((\s+[_|~'.\-]?[\d,]+(?:\xEC\x9B\x90)?)+\s*$)");  // OCR may read "2" as "_2"
+    pm.before = std::regex_replace(line.substr(0, static_cast<size_t>(m.position(0))) + m[1].str(),
+                                   trailing_numbers, "");
+    return pm;
+}
+
 std::optional<PriceMatch> extractPrice(const std::string& raw_line) {
     const std::string line = fixOcrDigits(raw_line);
     std::smatch m;
-    if (!std::regex_search(line, m, priceRegex())) return std::nullopt;
+    if (!std::regex_search(line, m, priceRegex())) return extractWonPrice(line);
 
     std::string int_digits;
     for (char c : m[3].str()) {

@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <regex>
+#include <mutex>
+#include <map>
 #include <sstream>
 
 #include <fcntl.h>
@@ -607,9 +609,37 @@ bool preprocessImage(const std::string& in, const std::string& out, int width, i
     return false;
 }
 
+// Korean receipts need Tesseract's Korean model: without it Hangul comes out as
+// Latin gibberish. If the server has the Korean pack installed, always add it,
+// whatever language was configured. Checked once per Tesseract binary.
+std::string ocrLanguage(const OcrConfig& config) {
+    static std::mutex mu;
+    static std::map<std::string, bool> has_korean;  // tesseract path -> kor installed
+    bool kor = false;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        auto it = has_korean.find(config.tesseract_path);
+        if (it == has_korean.end()) {
+            auto r = runProcess({config.tesseract_path, "--list-langs"}, config.timeout_seconds);
+            bool found = false;
+            std::istringstream lines(r.out);
+            std::string line;
+            while (std::getline(lines, line)) {
+                if (trim(line) == "kor") found = true;
+            }
+            it = has_korean.emplace(config.tesseract_path, found).first;
+        }
+        kor = it->second;
+    }
+    const std::string& lang = config.language;
+    bool listed = ("+" + lang + "+").find("+kor+") != std::string::npos;
+    if (!kor || listed) return lang;
+    return lang.empty() ? "kor" : lang + "+kor";
+}
+
 OcrResult ocrFile(const std::string& path, const OcrConfig& config) {
     OcrResult result;
-    auto r = runProcess({config.tesseract_path, path, "stdout", "-l", config.language,
+    auto r = runProcess({config.tesseract_path, path, "stdout", "-l", ocrLanguage(config),
                          "--psm", "4",  // single column of variable-size text: suits receipts
                          "-c", "preserve_interword_spaces=1"},
                         config.timeout_seconds);

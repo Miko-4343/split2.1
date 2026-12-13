@@ -40,6 +40,15 @@ target_link_libraries(split_service PUBLIC
     OpenSSL::Crypto
 )
 
+# Receipt scanning: no link-time OCR dependency, it runs the `tesseract` CLI.
+add_library(split_receipt STATIC
+    service/receipt_scanner.cpp
+)
+
+target_include_directories(split_receipt PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 add_executable(test_users tests/test_users.cpp)
 target_link_libraries(test_users PRIVATE split_data)
 
@@ -82,6 +91,7 @@ target_include_directories(split_server PRIVATE
 
 target_link_libraries(split_server PRIVATE
     split_service
+    split_receipt
     httplib::httplib
     nlohmann_json::nlohmann_json
 )
